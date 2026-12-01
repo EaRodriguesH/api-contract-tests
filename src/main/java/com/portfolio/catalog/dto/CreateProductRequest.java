@@ -35,6 +35,6 @@ public record CreateProductRequest(
         sku = sku == null ? null : sku.trim().toUpperCase(Locale.ROOT);
         name = name == null ? null : name.trim();
         category = category == null ? null : category.trim();
-        currency = currency == null ? null : currency.trim().toUpperCase(Locale.ROOT);
+        currency = currency == null ? null : currency.trim();
     }
 }

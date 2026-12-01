@@ -152,6 +152,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+        '409':
+          description: Concurrent modification conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
     delete:
       operationId: deleteProduct
       summary: Delete product by ID
@@ -166,6 +172,12 @@ paths:
       responses:
         '204':
           description: Product deleted
+        '400':
+          description: Invalid path parameter
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
         '404':
           description: Product not found
           content:

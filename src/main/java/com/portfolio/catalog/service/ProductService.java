@@ -25,6 +25,7 @@ import java.util.Set;
 public class ProductService {
 
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("id", "name", "priceCents", "createdAt");
+    private static final int MAX_PAGE_NUMBER = 10_000;
 
     private final ProductRepository productRepository;
     private final Clock clock;
@@ -63,8 +64,8 @@ public class ProductService {
 
     @Transactional(readOnly = true)
     public PagedProductResponse list(String category, int page, int size, String sortBy) {
-        if (page < 0) {
-            throw new InvalidRequestException("Parameter 'page' must be >= 0");
+        if (page < 0 || page > MAX_PAGE_NUMBER) {
+            throw new InvalidRequestException("Parameter 'page' must be between 0 and " + MAX_PAGE_NUMBER);
         }
         if (size < 1 || size > 100) {
             throw new InvalidRequestException("Parameter 'size' must be between 1 and 100");

@@ -88,6 +88,7 @@ curl -s http://localhost:8080/openapi.yaml | head -n 15
 - **Banco H2 em memória + Flyway**: usado para execução local e testes offline isolados; dados não persistem após encerrar o processo.
 - **Sem autenticação/autorização**: endpoints abertos para simplificar a demonstração de testes de contrato.
 - **Validação de resposta em casos negativos**: nos testes que enviam propositalmente payloads inválidos para disparar `400`, a validação de *requisição* é desabilitada no filtro enquanto a validação da *resposta* (`ProblemDetail`) continua ativa.
+- **Cobertura limitada às rotas exercitadas**: o filtro REST Assured valida apenas as rotas, métodos e status efetivamente chamados pela suíte de testes; uma rota nova adicionada fora do `catalog-api.yaml` e nunca chamada nos testes não é detectada automaticamente. Respostas HTTP genéricas de protocolo (`405`, `415`, `406`) são devolvidas em `ProblemDetail` pelo `ResponseEntityExceptionHandler`, mas não são repetidas em cada operação do YAML.
 
 ---
 
@@ -175,3 +176,4 @@ curl -s http://localhost:8080/openapi.yaml | head -n 15
 - **In-memory H2 + Flyway**: enables fast offline runs and isolated test data; state is not persisted across restarts.
 - **No authentication/authorization**: endpoints are open to keep the contract testing focus clear.
 - **Negative test filtering**: tests that intentionally send invalid payloads to trigger `400` disable *request* validation in the filter while keeping *response* (`ProblemDetail`) validation enabled.
+- **Coverage scoped to exercised routes**: the REST Assured filter validates only routes, methods, and status codes actually invoked by the test suite; an undocumented route never called by tests is not automatically detected. Generic HTTP protocol errors (`405`, `415`, `406`) are returned as `ProblemDetail` by `ResponseEntityExceptionHandler` rather than repeated on every operation in the YAML.

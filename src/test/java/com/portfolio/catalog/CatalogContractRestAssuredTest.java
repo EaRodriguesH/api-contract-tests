@@ -14,9 +14,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
@@ -269,6 +277,167 @@ class CatalogContractRestAssuredTest {
                 .statusCode(200)
                 .body(containsString("openapi: 3.0.3"))
                 .body(containsString("/api/v1/products"));
+    }
+
+    @Test
+    void shouldReturn404ProblemDetailForMissingProductOnPutAndDelete() {
+        given()
+                .filter(strictContractFilter)
+                .contentType(ContentType.JSON)
+                .body(Map.of(
+                        "name", "Ghost Product",
+                        "category", "Office",
+                        "priceCents", 1000,
+                        "active", true))
+                .when()
+                .put("/api/v1/products/{id}", 999999L)
+                .then()
+                .statusCode(404)
+                .contentType(containsString("application/problem+json"))
+                .body("title", equalTo("Resource Not Found"));
+
+        given()
+                .filter(strictContractFilter)
+                .when()
+                .delete("/api/v1/products/{id}", 999999L)
+                .then()
+                .statusCode(404)
+                .contentType(containsString("application/problem+json"))
+                .body("title", equalTo("Resource Not Found"));
+
+        given()
+                .filter(responseOnlyContractFilter)
+                .when()
+                .delete("/api/v1/products/{id}", 0L)
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"))
+                .body("title", equalTo("Invalid Request"));
+    }
+
+    @Test
+    void shouldRejectContractViolationsInRequestPayloadsAndBoundaries() {
+        // Extra undeclared field (additionalProperties: false)
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body("""
+                        {"sku":"SKU-EXTRA","name":"Keyboard","category":"Tech","priceCents":1000,"currency":"USD","extraField":"nope"}
+                        """)
+                .when()
+                .post("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"));
+
+        // Float truncated to integer
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body("""
+                        {"sku":"SKU-FLOAT","name":"Keyboard","category":"Tech","priceCents":1.99,"currency":"USD"}
+                        """)
+                .when()
+                .post("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"));
+
+        // String coerced to integer
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body("""
+                        {"sku":"SKU-STR","name":"Keyboard","category":"Tech","priceCents":"100","currency":"USD"}
+                        """)
+                .when()
+                .post("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"));
+
+        // Lowercase currency violates ^[A-Z]{3}$
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body("""
+                        {"sku":"SKU-LOW","name":"Keyboard","category":"Tech","priceCents":1000,"currency":"usd"}
+                        """)
+                .when()
+                .post("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"))
+                .body("errors.currency", notNullValue());
+
+        // SKU exceeding maxLength 40
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body(Map.of(
+                        "sku", "S".repeat(41),
+                        "name", "Keyboard",
+                        "category", "Tech",
+                        "priceCents", 1000,
+                        "currency", "USD"))
+                .when()
+                .post("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"))
+                .body("errors.sku", notNullValue());
+
+        // Extreme page number must return 400 instead of 500
+        given()
+                .filter(responseOnlyContractFilter)
+                .queryParam("page", 2147483647)
+                .when()
+                .get("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"));
+    }
+
+    @Test
+    void shouldHandleConcurrentPutUpdatesWith200Or409Never500() throws Exception {
+        long id = seedProduct("SKU-CONC-1", "Concurrent Item", "Office", 2000, "USD");
+
+        int threads = 12;
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final int idx = i;
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+                    return given()
+                            .filter(strictContractFilter)
+                            .contentType(ContentType.JSON)
+                            .body(Map.of(
+                                    "name", "Concurrent Item " + idx,
+                                    "category", "Office",
+                                    "priceCents", 2000 + idx,
+                                    "active", true))
+                            .when()
+                            .put("/api/v1/products/{id}", id)
+                            .statusCode();
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> f : futures) {
+                statuses.add(f.get(15, TimeUnit.SECONDS));
+            }
+            assertThat(statuses).allSatisfy(code -> assertThat(code).isIn(200, 409));
+            assertThat(statuses).contains(200);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private long seedProduct(String sku, String name, String category, long priceCents, String currency) {
