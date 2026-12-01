@@ -396,6 +396,50 @@ class CatalogContractRestAssuredTest {
                 .then()
                 .statusCode(400)
                 .contentType(containsString("application/problem+json"));
+
+        // Number and boolean coerced into string fields must be rejected
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body("""
+                        {"sku":123456,"name":12345,"category":true,"priceCents":1000,"currency":"USD"}
+                        """)
+                .when()
+                .post("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"));
+
+        // Currency with surrounding whitespace violates ^[A-Z]{3}$
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body("""
+                        {"sku":"SKU-PAD","name":"Keyboard","category":"Tech","priceCents":1000,"currency":" USD "}
+                        """)
+                .when()
+                .post("/api/v1/products")
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"))
+                .body("errors.currency", notNullValue());
+
+        // Name exceeding maxLength 120 on PUT must return 400
+        long id = seedProduct("SKU-PUT-LIM", "Valid Name", "Office", 1000, "USD");
+        given()
+                .filter(responseOnlyContractFilter)
+                .contentType(ContentType.JSON)
+                .body(Map.of(
+                        "name", "N".repeat(121),
+                        "category", "Office",
+                        "priceCents", 1000,
+                        "active", true))
+                .when()
+                .put("/api/v1/products/{id}", id)
+                .then()
+                .statusCode(400)
+                .contentType(containsString("application/problem+json"))
+                .body("errors.name", notNullValue());
     }
 
     @Test
